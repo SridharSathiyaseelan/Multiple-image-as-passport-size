@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Passport Photo Converter & Editor</title>
+    
+    <!-- JSZip and FileSaver for downloading -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+    
+    <!-- Cropper.js for editing -->
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.5.13/cropper.min.css" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.5.13/cropper.min.js"></script>
+    
+    <style>
+        :root {
+            --primary: #4F46E5;
+            --primary-hover: #4338CA;
+            --bg: #F9FAFB;
+            --text: #111827;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            padding: 2rem;
+            max-width: 1000px;
+            margin: 0 auto;
+            text-align: center;
+        }
+
+        .controls {
+            background: white;
+            padding: 2rem;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+            margin-bottom: 2rem;
+            display: flex;
+            flex-direction: column;
+            gap: 1.5rem;
+            align-items: center;
+        }
+
+        .custom-file-upload, .btn {
+            padding: 0.75rem 1.5rem;
+            border-radius: 8px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+            border: none;
+            font-size: 1rem;
+        }
+
+        .custom-file-upload {
+            background-color: #E5E7EB;
+            color: #374151;
+            border: 2px dashed #9CA3AF;
+            display: inline-block;
+        }
+
+        .custom-file-upload:hover { background-color: #D1D5DB; }
+
+        .btn-primary {
+            background-color: var(--primary);
+            color: white;
+        }
+
+        .btn-primary:hover { background-color: var(--primary-hover); }
+        .btn-primary:disabled { background-color: #9CA3AF; cursor: not-allowed; }
+
+        #downloadBtn { display: none; }
+
+        /* Grid */
+        #previewContainer {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+            gap: 1.5rem;
+            padding: 1rem 0;
+        }
+
+        .photo-wrapper {
+            background: white;
+            padding: 10px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .passport-photo {
+            width: 140px;
+            height: 180px;
+            object-fit: cover;
+            border: 1px solid #E5E7EB;
+            border-radius: 4px;
+        }
+
+        .edit-btn {
+            background-color: #F3F4F6;
+            border: 1px solid #D1D5DB;
+            padding: 5px 15px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+            width: 100%;
+        }
+
+        .edit-btn:hover { background-color: #E5E7EB; }
+
+        /* Modal Styles */
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(0,0,0,0.8);
+            z-index: 1000;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .modal-content {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            width: 90%;
+            max-width: 600px;
+        }
+
+        .img-container {
+            max-height: 60vh;
+            margin-bottom: 20px;
+            background: #eee;
+        }
+
+        .img-container img {
+            max-width: 100%;
+            display: block;
+        }
+
+        .modal-actions {
+            display: flex;
+            justify-content: space-between;
+            gap: 10px;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>Passport Photo Maker</h1>
+    
+    <div class="controls">
+        <p>Upload photos, click "Edit" to align the face, and download them all.</p>
+        
+        <input type="file" id="imageInput" multiple accept="image/png, image/jpeg, image/jpg, image/webp" style="display: none;">
+        
+        <label for="imageInput" class="custom-file-upload">
+            + Select Multiple Photos
+        </label>
+        
+        <button id="downloadBtn" class="btn btn-primary">Download All as ZIP</button>
+    </div>
+
+    <div id="previewContainer"></div>
+
+    <!-- Editing Modal -->
+    <div id="cropModal" class="modal">
+        <div class="modal-content">
+            <h3>Edit Photo</h3>
+            <div class="img-container">
+                <img id="cropperImage" src="" alt="Picture to crop">
+            </div>
+            <div class="modal-actions">
+                <button class="btn" onclick="closeModal()" style="background:#E5E7EB">Cancel</button>
+                <button class="btn btn-primary" onclick="applyCrop()">Apply Crop</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const imageInput = document.getElementById('imageInput');
+        const previewContainer = document.getElementById('previewContainer');
+        const downloadBtn = document.getElementById('downloadBtn');
+        const modal = document.getElementById('cropModal');
+        const cropperImage = document.getElementById('cropperImage');
+        
+        let photoData = []; // Store original files and cropped blobs
+        let cropper = null;
+        let currentEditingIndex = -1;
+
+        // Handle file selection
+        imageInput.addEventListener('change', (e) => {
+            const files = Array.from(e.target.files);
+            if (files.length === 0) return;
+
+            // Prepare object for each file
+            files.forEach(file => {
+                photoData.push({
+                    originalFile: file,
+                    originalUrl: URL.createObjectURL(file),
+                    croppedBlob: null, // Will hold the edited version
+                    previewUrl: URL.createObjectURL(file) // Initially shows raw image center-cropped via CSS
+                });
+            });
+            
+            downloadBtn.style.display = 'inline-block';
+            renderGrid();
+        });
+
+        // Display images on screen
+        function renderGrid() {
+            previewContainer.innerHTML = '';
+            
+            photoData.forEach((data, index) => {
+                const wrapper = document.createElement('div');
+                wrapper.className = 'photo-wrapper';
+                
+                const img = document.createElement('img');
+                img.className = 'passport-photo';
+                // Show cropped version if it exists, otherwise original
+                img.src = data.croppedBlob ? URL.createObjectURL(data.croppedBlob) : data.previewUrl;
+                
+                const editBtn = document.createElement('button');
+                editBtn.className = 'edit-btn';
+                editBtn.textContent = '✏️ Edit / Crop';
+                editBtn.onclick = () => openEditor(index);
+
+                wrapper.appendChild(img);
+                wrapper.appendChild(editBtn);
+                previewContainer.appendChild(wrapper);
+            });
+        }
+
+        // Open the Cropper Modal
+        function openEditor(index) {
+            currentEditingIndex = index;
+            const data = photoData[index];
+            
+            cropperImage.src = data.originalUrl;
+            modal.style.display = 'flex';
+
+            if (cropper) cropper.destroy();
+
+            cropper = new Cropper(cropperImage, {
+                aspectRatio: 35 / 45, // Lock to passport ratio
+                viewMode: 1,
+                dragMode: 'move',
+                autoCropArea: 0.8,
+                restore: false,
+                guides: true,
+                center: true,
+                highlight: false,
+                cropBoxMovable: true,
+                cropBoxResizable: true,
+                toggleDragModeOnDblclick: false,
+            });
+        }
+
+        function closeModal() {
+            modal.style.display = 'none';
+            if (cropper) {
+                cropper.destroy();
+                cropper = null;
+            }
+        }
+
+        // Apply the crop from the modal
+        function applyCrop() {
+            if (!cropper) return;
+            
+            // Get cropped canvas at high resolution (350x450)
+            const canvas = cropper.getCroppedCanvas({
+                width: 350,
+                height: 450
+            });
+
+            canvas.toBlob((blob) => {
+                // Save the newly cropped blob to our array
+                photoData[currentEditingIndex].croppedBlob = blob;
+                
+                closeModal();
+                renderGrid(); // Update the UI
+            }, 'image/jpeg', 0.95);
+        }
+
+        // Process unedited images right before download
+        function processDefaultCrop(data) {
+            return new Promise((resolve) => {
+                if (data.croppedBlob) {
+                    resolve(data.croppedBlob); // Already edited by user
+                    return;
+                }
+
+                // If user didn't manually edit, center-crop it automatically
+                const img = new Image();
+                img.src = data.originalUrl;
+                img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = 350;
+                    canvas.height = 450;
+                    const ctx = canvas.getContext('2d');
+
+                    const imgRatio = img.width / img.height;
+                    const targetRatio = 350 / 450;
+                    let drawWidth, drawHeight, offsetX, offsetY;
+
+                    if (imgRatio > targetRatio) {
+                        drawHeight = 450;
+                        drawWidth = img.width * (450 / img.height);
+                        offsetX = (350 - drawWidth) / 2;
+                        offsetY = 0;
+                    } else {
+                        drawWidth = 350;
+                        drawHeight = img.height * (350 / img.width);
+                        offsetX = 0;
+                        offsetY = (450 - drawHeight) / 2;
+                    }
+
+                    ctx.drawImage(img, offsetX, offsetY, drawWidth, drawHeight);
+                    canvas.toBlob(resolve, 'image/jpeg', 0.95);
+                };
+            });
+        }
+
+        // Handle zip creation and download
+        downloadBtn.addEventListener('click', async () => {
+            if (photoData.length === 0) return;
+            
+            downloadBtn.textContent = 'Processing...';
+            downloadBtn.disabled = true;
+
+            const zip = new JSZip();
+            const folder = zip.folder("Passport_Photos");
+
+            try {
+                // Get blobs for all photos (either manually cropped or auto-cropped)
+                const processingPromises = photoData.map(async (data, index) => {
+                    const blob = await processDefaultCrop(data);
+                    folder.file(`passport_photo_${index + 1}.jpg`, blob);
+                });
+
+                await Promise.all(processingPromises);
+
+                const zipContent = await zip.generateAsync({ type: "blob" });
+                saveAs(zipContent, "Passport_Photos.zip");
+
+            } catch (error) {
+                alert("An error occurred while creating the ZIP file.");
+                console.error(error);
+            } finally {
+                downloadBtn.textContent = 'Download All as ZIP';
+                downloadBtn.disabled = false;
+            }
+        });
+    </script>
+</body>
+</html>
